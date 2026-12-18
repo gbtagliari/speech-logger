@@ -31,7 +31,8 @@ The unit is disposed at `stop` and at every rebuild, so between captures no devi
 
 | Default input | Built-in input exists | Capture from | Reason |
 |---|---|---|---|
-| Bluetooth / Bluetooth LE | yes | built-in | avoiding Bluetooth |
+| Bluetooth / Bluetooth LE | yes, lid open | built-in | avoiding Bluetooth |
+| Bluetooth / Bluetooth LE | yes, lid closed | default input | the built-in mic is silent with the lid closed |
 | Bluetooth / Bluetooth LE | no | default input | Bluetooth is the only input |
 | anything else | — | default input | default input |
 | none | — | nothing (`noDevice`) | — |
@@ -39,6 +40,13 @@ The unit is disposed at `stop` and at every rebuild, so between captures no devi
 - **Automatic, no setting.** The only cost of avoiding Bluetooth is a worse mic than a headset
   boom, and the measured costs of using it (latency, degraded playback, rate flip) are paid on every
   recording. A user who wants a specific mic picks a non-Bluetooth default, which is honored.
+- **Lid closed keeps the Bluetooth default** (amended 2026-12-18). With the lid closed, the
+  built-in mic stays in the device list and reports alive, unmuted and able to be default, but
+  delivers only zeros. Core Audio exposes no property that tells it apart. The policy reads the
+  power manager's `AppleClamshellState` (IOKit, `IOPMrootDomain`) at the start of each capture. A
+  machine with no lid publishes no state and reads as open. Found in field use: every capture
+  with the lid closed and a headset as default input failed as `empty_output` (frames arrived,
+  peak 0.0 in 3 of 3 probe runs; the headset in the same condition peaked at 0.22).
 - **Fresh per capture**, never cached: a device plugged in between recordings is reflected. Every
   rebuild within a capture binds the same chosen device.
 - **The system default input is never changed**, so other apps keep the input the user chose.

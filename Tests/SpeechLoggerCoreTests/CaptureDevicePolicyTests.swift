@@ -17,6 +17,7 @@ struct CaptureDevicePolicyTests {
         let label: String
         let defaultInput: InputDevice?
         let inputs: [InputDevice]
+        var lidClosed = false
         let expected: CaptureDeviceChoice?
         var testDescription: String { label }
     }
@@ -34,6 +35,14 @@ struct CaptureDevicePolicyTests {
             label: "Bluetooth default and no built-in -> Bluetooth",
             defaultInput: headset, inputs: [headset, usb],
             expected: CaptureDeviceChoice(device: headset, reason: .bluetoothOnly)),
+        Case(
+            label: "Bluetooth default + built-in present + lid closed -> Bluetooth",
+            defaultInput: headset, inputs: [builtIn, headset], lidClosed: true,
+            expected: CaptureDeviceChoice(device: headset, reason: .lidClosed)),
+        Case(
+            label: "USB default + lid closed -> USB",
+            defaultInput: usb, inputs: [builtIn, usb, headset], lidClosed: true,
+            expected: CaptureDeviceChoice(device: usb, reason: .defaultInput)),
         Case(
             label: "USB default -> USB",
             defaultInput: usb, inputs: [builtIn, usb, headset],
@@ -58,6 +67,8 @@ struct CaptureDevicePolicyTests {
 
     @Test(arguments: cases)
     func choosesTheCaptureDevice(_ testCase: Case) {
-        #expect(policy.choose(defaultInput: testCase.defaultInput, inputs: testCase.inputs) == testCase.expected)
+        let choice = policy.choose(
+            defaultInput: testCase.defaultInput, inputs: testCase.inputs, lidClosed: testCase.lidClosed)
+        #expect(choice == testCase.expected)
     }
 }

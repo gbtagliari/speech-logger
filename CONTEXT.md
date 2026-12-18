@@ -184,7 +184,8 @@ lane, the states, retry, the menubar ladder, the guards — is shared.
   fresh at the start of every capture by the **capture device policy** (ADR-0011, #75). A Bluetooth
   default input is skipped for the built-in mic when one exists, so the headset never leaves A2DP:
   no 4–5 s switch, no 16 kHz playback, no mid-capture rate flip. Any other default input is
-  honored, and a Bluetooth mic is used when it is the only input. Automatic, no setting, and the
+  honored, and a Bluetooth mic is used when it is the only input or when the lid is closed (the
+  built-in mic then delivers only zeros). Automatic, no setting, and the
   system default is never changed. The microphone checks and the device named on a failed capture
   refer to this device, not the system default. Possible only because the recorder captures
   through a HAL unit bound before it opens; `AVAudioEngine` opens the default input on first touch
