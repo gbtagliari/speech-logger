@@ -1,5 +1,4 @@
 import CoreAudio
-import IOKit
 import SpeechLoggerCore
 
 /// The machine's input devices as Core Audio lists them, and the one a capture records
@@ -20,19 +19,8 @@ enum InputDevices {
     static func resolve() -> Resolution {
         let defaultInput = defaultInputID.map(device)
         return Resolution(
-            choice: policy.choose(defaultInput: defaultInput, inputs: all, lidClosed: lidClosed),
+            choice: policy.choose(defaultInput: defaultInput, inputs: all, lidClosed: Lid.isClosed),
             defaultInput: defaultInput)
-    }
-
-    /// The power manager's clamshell state. False when the machine has no lid (a desktop
-    /// publishes no `AppleClamshellState`) or the state cannot be read.
-    private static var lidClosed: Bool {
-        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        guard rootDomain != IO_OBJECT_NULL else { return false }
-        defer { IOObjectRelease(rootDomain) }
-        let state = IORegistryEntryCreateCFProperty(
-            rootDomain, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-        return (state as? Bool) ?? false
     }
 
     private static var all: [InputDevice] {

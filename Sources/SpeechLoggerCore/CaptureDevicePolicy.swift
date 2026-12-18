@@ -60,7 +60,7 @@ public struct CaptureDevicePolicy: Sendable {
     public init() {}
 
     /// Nil only when there is no default input, which the microphone check reports as no
-    /// device. `lidClosed` is the laptop's clamshell state at the start of the capture.
+    /// device. `lidClosed` is read at the start of the capture.
     public func choose(defaultInput: InputDevice?, inputs: [InputDevice], lidClosed: Bool) -> CaptureDeviceChoice? {
         guard let defaultInput else { return nil }
         guard defaultInput.transport.isBluetooth else {

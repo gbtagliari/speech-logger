@@ -40,6 +40,10 @@ struct CaptureDevicePolicyTests {
             defaultInput: headset, inputs: [builtIn, headset], lidClosed: true,
             expected: CaptureDeviceChoice(device: headset, reason: .lidClosed)),
         Case(
+            label: "Bluetooth default and no built-in + lid closed -> Bluetooth, as the only input",
+            defaultInput: headset, inputs: [headset, usb], lidClosed: true,
+            expected: CaptureDeviceChoice(device: headset, reason: .bluetoothOnly)),
+        Case(
             label: "USB default + lid closed -> USB",
             defaultInput: usb, inputs: [builtIn, usb, headset], lidClosed: true,
             expected: CaptureDeviceChoice(device: usb, reason: .defaultInput)),
