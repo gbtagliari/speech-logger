@@ -7,8 +7,17 @@ import SpeechLoggerCore
 /// stays in `SpeechLoggerCore.PanelModel` (tested), not in the view.
 @MainActor
 final class PanelViewModel: ObservableObject {
-    /// The four sections, rebuilt from the item list on each refresh.
-    @Published var model = PanelModel(live: [], ready: [], needsYou: [], dictations: [])
+    /// The three sections, rebuilt from the item list on each refresh.
+    @Published var model = PanelModel(live: [], needsYou: [], ready: [], hasTerminalItems: false)
+    /// The selector above the log. Remembered across launches: the user picks the view
+    /// they work in, and reopening the panel should not reset it.
+    @Published var filter: PanelFilter {
+        didSet {
+            guard filter != oldValue else { return }
+            preference.value = filter
+            onFilterChange()
+        }
+    }
     /// The launch-time prerequisite check: its failures are the panel's degraded
     /// banner. Re-read on focus and panel-open, never a modal.
     @Published var preflight = PreflightReport.satisfied
@@ -48,4 +57,13 @@ final class PanelViewModel: ObservableObject {
     /// Download the Whisper model — the one prerequisite preflight can fix.
     var onDownloadModel: () -> Void = {}
     var onQuit: () -> Void = {}
+    /// Rebuild the panel model under the new filter.
+    var onFilterChange: () -> Void = {}
+
+    private let preference: PanelFilterPreference
+
+    init(preference: PanelFilterPreference = PanelFilterPreference()) {
+        self.preference = preference
+        filter = preference.value
+    }
 }

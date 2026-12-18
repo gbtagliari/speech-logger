@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menubar.viewModel.onOpenSoundSettings = { Microphone.openSoundSettings() }
         menubar.viewModel.onDownloadModel = { [weak self] in self?.downloadWhisperModel() }
         menubar.viewModel.onQuit = { NSApp.terminate(nil) }
+        menubar.viewModel.onFilterChange = { [weak self] in self?.refresh() }
         menubar.viewModel.onCopy = { [weak self] id in self?.copyOutputText(of: id) }
         menubar.viewModel.onDelete = { [weak self] id in self?.deleteItem(id) }
         menubar.viewModel.onRetry = { [weak self] id in self?.pipelineController?.retry(id) }
@@ -297,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let model = PanelModel.build(
             items: items,
+            filter: menubar?.viewModel.filter ?? .all,
             now: Date(),
             outputText: { [weak self] id in
                 guard let self, let store = self.store else { return nil }

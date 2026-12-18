@@ -3,11 +3,11 @@ import Testing
 
 @testable import SpeechLoggerCore
 
-/// The panel is four sections built purely from the item list:
-/// *Acontecendo agora* (recording + queued/transcribing/organizing, both modes),
-/// *Prontos* (organized, clamped preview, newest first), *Precisam de você* (failed +
-/// cancelled, with retry only where there is something to resume), and *Ditados* (every
-/// terminal dictation, kept out of the braindump log — #44).
+/// The panel is three sections built purely from the item list:
+/// *Acontecendo agora* (recording + queued/transcribing/organizing, both modes, never
+/// filtered), *Precisam de você* (failed + cancelled of both modes, with retry only where
+/// there is something to resume), and *Prontos* (organized braindumps and transcribed
+/// dictations in one list, newest first). The filter narrows the last two by mode.
 struct PanelModelTests {
     private let base = Date(timeIntervalSince1970: 1_000_000)
 
@@ -171,78 +171,106 @@ struct PanelModelTests {
         #expect(model.isEmpty)
     }
 
-    // MARK: - The dictation list (#44)
+    // MARK: - Dictations and the filter
 
-    @Test("terminal dictations get their own section, out of Prontos and Precisam de você")
-    func dictationsKeptOutOfTheBraindumpLog() {
+    @Test("finished dictations and organized braindumps share Prontos, newest first")
+    func readyMixesBothModes() {
         let items = [
-            item("d-done", created: base, state: .transcribed, mode: .dictation),
-            item("d-failed", created: base, state: .failed, mode: .dictation,
-                failedStage: .transcription),
-            item("d-cancelled", created: base, state: .cancelled, mode: .dictation,
+            item("b-old", created: base, state: .organized),
+            item("d-mid", created: base.addingTimeInterval(10), state: .transcribed, mode: .dictation),
+            item("b-new", created: base.addingTimeInterval(20), state: .organized),
+        ]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(model.ready.map(\.id) == ["b-new", "d-mid", "b-old"])
+        #expect(model.ready.map(\.mode) == [.braindump, .dictation, .braindump])
+    }
+
+    @Test("dead dictations join Precisam de você with the braindumps, newest first")
+    func needsYouMixesBothModes() {
+        let items = [
+            item("b-f", created: base, state: .failed, failedStage: .pass1),
+            item("d-f", created: base.addingTimeInterval(10), state: .failed, mode: .dictation,
+                failedStage: .transcription, reason: .emptyOutput),
+            item("d-c", created: base.addingTimeInterval(20), state: .cancelled, mode: .dictation,
                 cancelledStage: .transcription),
-            item("b-done", created: base, state: .organized),
-            item("b-failed", created: base, state: .failed, failedStage: .pass1),
         ]
         let model = PanelModel.build(items: items, now: base, outputText: noText)
-        #expect(Set(model.dictations.map(\.id)) == ["d-done", "d-failed", "d-cancelled"])
-        #expect(model.ready.map(\.id) == ["b-done"])
-        #expect(model.needsYou.map(\.id) == ["b-failed"])
+        #expect(model.needsYou.map(\.id) == ["d-c", "d-f", "b-f"])
+        let failed = try! #require(model.needsYou.first { $0.id == "d-f" })
+        #expect(failed.mode == .dictation)
+        #expect(failed.label == "Falhou · saída vazia")
+        #expect(failed.isRetryable)
+        // Reprocess restarts the LLM run, and a dictation has none (#41).
+        #expect(!failed.isReprocessable)
     }
 
-    @Test("an in-flight dictation shares Acontecendo agora with the braindumps")
-    func inFlightDictationIsLive() {
-        let items = [
-            item("d", created: base.addingTimeInterval(10), state: .transcribing, mode: .dictation),
-            item("b", created: base, state: .queued),
-        ]
-        let model = PanelModel.build(items: items, now: base, outputText: noText)
-        #expect(model.live.map(\.id) == ["d", "b"])
-        // It is not in the dictation list yet: that section is the record of terminal ones.
-        #expect(model.dictations.isEmpty)
-    }
-
-    @Test("a finished dictation shows its transcript, copyable, with no death to retry")
-    func doneDictationRow() {
+    @Test("a finished dictation shows its clamped transcript as its preview")
+    func doneDictationPreview() {
         let items = [item("d", created: base, state: .transcribed, mode: .dictation)]
-        let text: (String) -> String? = { _ in "manda o print pro canal" }
+        let text: (String) -> String? = { _ in String(repeating: "a", count: 500) }
         let model = PanelModel.build(
             items: items, now: base.addingTimeInterval(3600), outputText: text)
-        let row = try! #require(model.dictations.first)
-        #expect(row.kind == .done)
-        #expect(row.label == "manda o print pro canal")
-        #expect(row.isCopyable)
-        #expect(!row.isRetryable)
+        let row = try! #require(model.ready.first)
+        #expect(row.preview.hasSuffix("…"))
         #expect(row.timeText == "1 h")
     }
 
-    @Test("a long dictation is clamped like a ready preview")
-    func doneDictationClamped() {
-        let items = [item("d", created: base, state: .transcribed, mode: .dictation)]
-        let text: (String) -> String? = { _ in String(repeating: "a", count: 500) }
-        let model = PanelModel.build(items: items, now: base, outputText: text)
-        #expect(try! #require(model.dictations.first).label.hasSuffix("…"))
+    @Test("the dictations filter keeps only dictations in Prontos and Precisam de você")
+    func dictationsFilter() {
+        let items = mixedLog()
+        let model = PanelModel.build(
+            items: items, filter: .dictations, now: base, outputText: noText)
+        #expect(model.ready.map(\.id) == ["d-done"])
+        #expect(model.needsYou.map(\.id) == ["d-f"])
     }
 
-    @Test("a dead dictation reads its death and offers retry, which re-transcribes")
-    func deadDictationRow() {
+    @Test("the braindumps filter keeps only braindumps in Prontos and Precisam de você")
+    func braindumpsFilter() {
+        let items = mixedLog()
+        let model = PanelModel.build(
+            items: items, filter: .braindumps, now: base, outputText: noText)
+        #expect(model.ready.map(\.id) == ["b-done"])
+        #expect(model.needsYou.map(\.id) == ["b-f"])
+    }
+
+    @Test("the filter never touches Acontecendo agora: the lane is shared by both modes")
+    func filterSparesLive() {
+        let items = mixedLog()
+        let model = PanelModel.build(
+            items: items, filter: .braindumps, now: base, outputText: noText)
+        #expect(Set(model.live.map(\.id)) == ["d-live", "b-live"])
+    }
+
+    @Test("a filter that hides every terminal item is told apart from an empty panel")
+    func filteredOut() {
+        let items = [item("b", created: base, state: .organized)]
+        let model = PanelModel.build(
+            items: items, filter: .dictations, now: base, outputText: noText)
+        #expect(model.isFilteredOut)
+        #expect(model.hasTerminalItems)
+        #expect(model.isEmpty)
+    }
+
+    @Test("with only live items there is nothing for the filter to narrow")
+    func onlyLiveHasNoTerminalItems() {
+        let items = [item("rec", created: base, state: .recording)]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(!model.hasTerminalItems)
+        #expect(!model.isFilteredOut)
+        #expect(!model.isEmpty)
+    }
+
+    @Test("a cancelled dictation names the stage it stopped at and is retryable")
+    func cancelledDictationRow() {
         let items = [
-            item("f", created: base, state: .failed, mode: .dictation,
-                failedStage: .transcription, reason: .emptyOutput),
-            item("c", created: base.addingTimeInterval(1), state: .cancelled, mode: .dictation,
-                cancelledStage: .transcription),
+            item("c", created: base, state: .cancelled, mode: .dictation,
+                cancelledStage: .transcription)
         ]
         let model = PanelModel.build(items: items, now: base, outputText: noText)
-        let failed = try! #require(model.dictations.first { $0.id == "f" })
-        #expect(failed.kind == .failed)
-        #expect(failed.label == "Falhou · saída vazia")
-        #expect(failed.isRetryable)
-        #expect(!failed.isCopyable)
-
-        let cancelled = try! #require(model.dictations.first { $0.id == "c" })
-        #expect(cancelled.kind == .cancelled)
-        #expect(cancelled.label == "Cancelado na transcrição")
-        #expect(cancelled.isRetryable)
+        let row = try! #require(model.needsYou.first)
+        #expect(row.kind == .cancelled)
+        #expect(row.label == "Cancelado na transcrição")
+        #expect(row.isRetryable)
     }
 
     @Test("a dictation that died at the recording stage has nothing to retry")
@@ -251,22 +279,51 @@ struct PanelModelTests {
             item("d", created: base, state: .failed, mode: .dictation, failedStage: .recording)
         ]
         let model = PanelModel.build(items: items, now: base, outputText: noText)
-        #expect(!(try! #require(model.dictations.first).isRetryable))
+        #expect(!(try! #require(model.needsYou.first).isRetryable))
     }
 
-    @Test("dictation rows are newest first")
-    func dictationsNewestFirst() {
+    @Test("only a braindump in Prontos offers reprocess")
+    func readyReprocessByMode() {
         let items = [
-            item("old", created: base, state: .transcribed, mode: .dictation),
-            item("new", created: base.addingTimeInterval(10), state: .transcribed, mode: .dictation),
+            item("b", created: base, state: .organized),
+            item("d", created: base, state: .transcribed, mode: .dictation),
         ]
         let model = PanelModel.build(items: items, now: base, outputText: noText)
-        #expect(model.dictations.map(\.id) == ["new", "old"])
+        #expect(model.ready.first { $0.id == "b" }?.isReprocessable == true)
+        #expect(model.ready.first { $0.id == "d" }?.isReprocessable == false)
     }
 
-    @Test("a model holding only dictations is not empty")
-    func dictationsCountTowardEmptiness() {
-        let items = [item("d", created: base, state: .transcribed, mode: .dictation)]
-        #expect(!PanelModel.build(items: items, now: base, outputText: noText).isEmpty)
+    @Test("dead rows name their mode under todos, and only there")
+    func modeLabelOnlyUnderAll() {
+        let items = mixedLog()
+        let all = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(all.needsYou.first { $0.id == "d-f" }?.modeLabel == "ditado")
+        #expect(all.needsYou.first { $0.id == "b-f" }?.modeLabel == "dump")
+        let dumps = PanelModel.build(
+            items: items, filter: .braindumps, now: base, outputText: noText)
+        #expect(dumps.needsYou.allSatisfy { $0.modeLabel == nil })
+    }
+
+    @Test("an in-flight dictation is live, not settled")
+    func inFlightDictationIsLive() {
+        let items = [
+            item("d", created: base.addingTimeInterval(10), state: .transcribing, mode: .dictation),
+            item("b", created: base, state: .queued),
+        ]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(model.live.map(\.id) == ["d", "b"])
+        #expect(model.ready.isEmpty)
+    }
+
+    /// One settled item per mode and section, plus one in flight per mode.
+    private func mixedLog() -> [Item] {
+        [
+            item("d-done", created: base, state: .transcribed, mode: .dictation),
+            item("d-f", created: base, state: .failed, mode: .dictation, failedStage: .transcription),
+            item("b-done", created: base, state: .organized),
+            item("b-f", created: base, state: .failed, failedStage: .pass1),
+            item("d-live", created: base, state: .transcribing, mode: .dictation),
+            item("b-live", created: base, state: .organizing),
+        ]
     }
 }

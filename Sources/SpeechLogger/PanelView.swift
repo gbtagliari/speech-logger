@@ -1,8 +1,9 @@
 import SpeechLoggerCore
 import SwiftUI
 
-/// The menubar dropdown panel: four sections built from `PanelModel`, plus the
-/// degraded Input-Monitoring banner and a footer. A thin render of `PanelViewModel`
+/// The menubar dropdown panel: the live section, the mode selector, and the two
+/// terminal sections built from `PanelModel`, plus the degraded banner and a
+/// footer. A thin render of `PanelViewModel`
 /// — no pipeline logic lives here.
 struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
@@ -39,13 +40,18 @@ struct PanelView: View {
         ScrollView {
             VStack(spacing: 0) {
                 preflightBanner
-                if viewModel.model.isEmpty && viewModel.preflight.isSatisfied {
+                if viewModel.model.isEmpty && !viewModel.model.hasTerminalItems
+                    && viewModel.preflight.isSatisfied
+                {
                     emptyState
                 } else {
                     liveSection
-                    readySection
-                    needsYouSection
-                    dictationSection
+                    if viewModel.model.hasTerminalItems {
+                        filterPicker
+                        needsYouSection
+                        readySection
+                        if viewModel.model.isFilteredOut { filteredOutState }
+                    }
                 }
             }
         }
@@ -64,6 +70,17 @@ struct PanelView: View {
         }
     }
 
+    /// The mode selector. Sits below the live section, which it does not filter: the
+    /// lane is shared, and an in-flight item matters whatever the user is browsing.
+    private var filterPicker: some View {
+        Picker("Mostrar", selection: $viewModel.filter) {
+            ForEach(PanelFilter.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 4)
+    }
+
     @ViewBuilder private var readySection: some View {
         if !viewModel.model.ready.isEmpty {
             SectionLabel(title: "Prontos", count: viewModel.model.ready.count)
@@ -74,7 +91,7 @@ struct PanelView: View {
                     onCopy: { copy(row.id) },
                     onDelete: { viewModel.onDelete(row.id) },
                     onOpenFolder: { viewModel.onOpenFolder(row.id) },
-                    onReprocess: { viewModel.onReprocess(row.id) })
+                    onReprocess: row.isReprocessable ? { viewModel.onReprocess(row.id) } : nil)
             }
         }
     }
@@ -89,24 +106,6 @@ struct PanelView: View {
                     onDelete: { viewModel.onDelete(row.id) },
                     onOpenFolder: { viewModel.onOpenFolder(row.id) },
                     onReprocess: { viewModel.onReprocess(row.id) })
-            }
-        }
-    }
-
-    /// The dictation list (#44): kept below the braindump log and out of it, so the log
-    /// stays the record of formed thought. Last on purpose — a dictation was already
-    /// delivered at the cursor, so this section is a recovery net, not a destination.
-    @ViewBuilder private var dictationSection: some View {
-        if !viewModel.model.dictations.isEmpty {
-            SectionLabel(title: "Ditados", count: viewModel.model.dictations.count)
-            ForEach(viewModel.model.dictations) { row in
-                DictationRowView(
-                    row: row,
-                    justCopied: copiedID == row.id,
-                    onCopy: { copy(row.id) },
-                    onRetry: { viewModel.onRetry(row.id) },
-                    onDelete: { viewModel.onDelete(row.id) },
-                    onOpenFolder: { viewModel.onOpenFolder(row.id) })
             }
         }
     }
@@ -140,6 +139,12 @@ struct PanelView: View {
         case .downloadWhisperModel: viewModel.onDownloadModel()
         case nil: break
         }
+    }
+
+    private var filteredOutState: some View {
+        Text("Nada nesse filtro.")
+            .font(.system(size: 12)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity).padding(.vertical, 20)
     }
 
     private var emptyState: some View {
@@ -339,15 +344,15 @@ private struct ReadyRowView: View {
     let onCopy: () -> Void
     let onDelete: () -> Void
     let onOpenFolder: () -> Void
-    /// Always offered here: an organized item always has its audio, and this section
-    /// is where a fluent-but-wrong text is found (#24).
-    let onReprocess: () -> Void
+    /// Re-run the item whole: this section is where a fluent-but-wrong text is found
+    /// (#24). `nil` when the row is not reprocessable (a dictation).
+    let onReprocess: (() -> Void)?
     @State private var hovering = false
 
     var body: some View {
         Button(action: onCopy) {
             HStack(alignment: .top, spacing: 9) {
-                Circle().fill(Color.green).frame(width: 8, height: 8).padding(.top, 3)
+                glyph
                 Text(row.preview)
                     .font(.system(size: 12.5)).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,6 +364,18 @@ private struct ReadyRowView: View {
         .buttonStyle(.plain)
         .background(hovering ? Color.primary.opacity(0.05) : .clear)
         .onHover { hovering = $0 }
+    }
+
+    /// Green dot for a braindump, the quote glyph for a dictation: the one cue that
+    /// tells the two modes apart in the shared list.
+    @ViewBuilder private var glyph: some View {
+        switch row.mode {
+        case .braindump:
+            Circle().fill(Color.green).frame(width: 8, height: 8).padding(.top, 3)
+        case .dictation:
+            Image(systemName: "quote.bubble").font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary).frame(width: 8).padding(.top, 1)
+        }
     }
 
     @ViewBuilder private var trailing: some View {
@@ -389,8 +406,14 @@ private struct NeedsRowView: View {
         HStack(spacing: 9) {
             Image(systemName: glyphName).font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
                 .frame(width: 16)
-            Text(row.label).font(.system(size: 12.5)).foregroundStyle(tint)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.label).font(.system(size: 12.5)).foregroundStyle(tint)
+                if let modeLabel = row.modeLabel {
+                    Text(modeLabel)
+                        .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
@@ -423,74 +446,10 @@ private struct NeedsRowView: View {
 
     private var tint: Color { row.kind == .failed ? .orange : .secondary }
 
-    private var retryHelp: String { row.kind == .failed ? "tentar de novo" : "retomar" }
-}
-
-// MARK: - Dictation row
-
-/// A terminal dictation (#44): the transcript when it finished, the death line when it
-/// did not. Click-to-copy on the finished ones, retry on the dead ones, and never
-/// reprocess — the mode has no LLM run to start over, so the entry is not in the menu.
-private struct DictationRowView: View {
-    let row: PanelModel.DictationRow
-    let justCopied: Bool
-    let onCopy: () -> Void
-    let onRetry: () -> Void
-    let onDelete: () -> Void
-    let onOpenFolder: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: { if row.isCopyable { onCopy() } }) {
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: glyphName).font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(tint).frame(width: 16).padding(.top, 1)
-                Text(row.label)
-                    .font(.system(size: 12.5)).lineLimit(2).foregroundStyle(textTint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                trailing
-            }
-            .padding(.horizontal, 13).padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(hovering ? Color.primary.opacity(0.05) : .clear)
-        .onHover { hovering = $0 }
+    private var retryHelp: String {
+        if row.mode == .dictation { return "transcrever de novo" }
+        return row.kind == .failed ? "tentar de novo" : "retomar"
     }
-
-    @ViewBuilder private var trailing: some View {
-        if justCopied {
-            Text("copiado").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
-        } else if hovering {
-            HStack(spacing: 4) {
-                if row.isRetryable {
-                    IconButton(systemName: "arrow.clockwise", help: "transcrever de novo", action: onRetry)
-                }
-                // No reprocess: there is nothing to run again but the transcription,
-                // which is what retry already is.
-                RowMenu(onOpenFolder: onOpenFolder, onReprocess: nil)
-                IconButton(systemName: "xmark", help: "apagar", action: onDelete)
-            }
-        } else {
-            Text(row.timeText).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
-        }
-    }
-
-    /// The quote glyph says "this is speech that was delivered"; a death keeps the
-    /// braindump log's own glyphs, so a failure reads the same everywhere.
-    private var glyphName: String {
-        switch row.kind {
-        case .done: return "quote.bubble"
-        case .failed: return "exclamationmark.triangle.fill"
-        case .cancelled: return "slash.circle"
-        }
-    }
-
-    /// Amber for a failure, grey otherwise — the same two-way tint `NeedsRowView` uses,
-    /// so a dead dictation looks like every other dead item.
-    private var tint: Color { row.kind == .failed ? .orange : .secondary }
-
-    private var textTint: Color { row.kind == .failed ? .orange : .primary }
 }
 
 // MARK: - Shared bits
@@ -508,8 +467,8 @@ private struct PulsingDot: View {
     }
 }
 
-/// The hover-revealed "..." overflow menu on a row backed by an item directory
-/// (ready / needs-you). It holds the actions that are useful but not worth a
+/// The hover-revealed "..." overflow menu on a row backed by an item
+/// directory. It holds the actions that are useful but not worth a
 /// permanent icon; the frequent ones (copy, retry, delete) stay where they are.
 private struct RowMenu: View {
     let onOpenFolder: () -> Void
