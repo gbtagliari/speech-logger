@@ -241,22 +241,67 @@ struct PanelModelTests {
         #expect(Set(model.live.map(\.id)) == ["d-live", "b-live"])
     }
 
-    @Test("a filter that hides every settled item is told apart from an empty log")
-    func filteredOutIsNotEmptyLog() {
+    @Test("a filter that hides every terminal item is told apart from an empty panel")
+    func filteredOut() {
         let items = [item("b", created: base, state: .organized)]
         let model = PanelModel.build(
             items: items, filter: .dictations, now: base, outputText: noText)
-        #expect(model.ready.isEmpty && model.needsYou.isEmpty)
-        #expect(!model.isLogEmpty)
+        #expect(model.isFilteredOut)
+        #expect(model.hasTerminalItems)
         #expect(model.isEmpty)
     }
 
-    @Test("a log with no settled item is empty under every filter")
-    func logEmptyWithOnlyLive() {
+    @Test("with only live items there is nothing for the filter to narrow")
+    func onlyLiveHasNoTerminalItems() {
         let items = [item("rec", created: base, state: .recording)]
         let model = PanelModel.build(items: items, now: base, outputText: noText)
-        #expect(model.isLogEmpty)
+        #expect(!model.hasTerminalItems)
+        #expect(!model.isFilteredOut)
         #expect(!model.isEmpty)
+    }
+
+    @Test("a cancelled dictation names the stage it stopped at and is retryable")
+    func cancelledDictationRow() {
+        let items = [
+            item("c", created: base, state: .cancelled, mode: .dictation,
+                cancelledStage: .transcription)
+        ]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        let row = try! #require(model.needsYou.first)
+        #expect(row.kind == .cancelled)
+        #expect(row.label == "Cancelado na transcrição")
+        #expect(row.isRetryable)
+    }
+
+    @Test("a dictation that died at the recording stage has nothing to retry")
+    func recordingDeathDictation() {
+        let items = [
+            item("d", created: base, state: .failed, mode: .dictation, failedStage: .recording)
+        ]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(!(try! #require(model.needsYou.first).isRetryable))
+    }
+
+    @Test("only a braindump in Prontos offers reprocess")
+    func readyReprocessByMode() {
+        let items = [
+            item("b", created: base, state: .organized),
+            item("d", created: base, state: .transcribed, mode: .dictation),
+        ]
+        let model = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(model.ready.first { $0.id == "b" }?.isReprocessable == true)
+        #expect(model.ready.first { $0.id == "d" }?.isReprocessable == false)
+    }
+
+    @Test("dead rows name their mode under todos, and only there")
+    func modeLabelOnlyUnderAll() {
+        let items = mixedLog()
+        let all = PanelModel.build(items: items, now: base, outputText: noText)
+        #expect(all.needsYou.first { $0.id == "d-f" }?.modeLabel == "ditado")
+        #expect(all.needsYou.first { $0.id == "b-f" }?.modeLabel == "dump")
+        let dumps = PanelModel.build(
+            items: items, filter: .braindumps, now: base, outputText: noText)
+        #expect(dumps.needsYou.allSatisfy { $0.modeLabel == nil })
     }
 
     @Test("an in-flight dictation is live, not settled")

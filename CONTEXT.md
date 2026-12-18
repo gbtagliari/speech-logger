@@ -289,7 +289,7 @@ lane, the states, retry, the menubar ladder, the guards — is shared.
   **panel filter**, then *Precisam de você* (`failed` / `cancelled`, both modes, with retry) and
   *Prontos* (organized braindumps and transcribed dictations in one list, newest first, clamped
   preview, click-to-copy). Dictations still expire at 7 days.
-- **Panel filter** — the selector above the settled sections: `todos | ditados | dumps`
+- **Panel filter** — the selector above the terminal sections: `todos | ditados | dumps`
   (`PanelFilter.all | dictations | braindumps`). It narrows *Precisam de você* and *Prontos* by
   mode, never *Acontecendo agora*, because the lane is shared. The choice persists across
   launches. It replaced the separate dictation list of #44.

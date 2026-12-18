@@ -1,5 +1,4 @@
 import Combine
-import Foundation
 import SpeechLoggerCore
 
 /// The observable state behind the SwiftUI panel. `MenubarController` owns it and
@@ -9,13 +8,13 @@ import SpeechLoggerCore
 @MainActor
 final class PanelViewModel: ObservableObject {
     /// The three sections, rebuilt from the item list on each refresh.
-    @Published var model = PanelModel(live: [], needsYou: [], ready: [], isLogEmpty: true)
+    @Published var model = PanelModel(live: [], needsYou: [], ready: [], hasTerminalItems: false)
     /// The selector above the log. Remembered across launches: the user picks the view
     /// they work in, and reopening the panel should not reset it.
     @Published var filter: PanelFilter {
         didSet {
             guard filter != oldValue else { return }
-            defaults.set(filter.rawValue, forKey: Self.filterKey)
+            preference.value = filter
             onFilterChange()
         }
     }
@@ -61,11 +60,10 @@ final class PanelViewModel: ObservableObject {
     /// Rebuild the panel model under the new filter.
     var onFilterChange: () -> Void = {}
 
-    private let defaults: UserDefaults
-    private static let filterKey = "panelFilter"
+    private let preference: PanelFilterPreference
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        filter = defaults.string(forKey: Self.filterKey).flatMap(PanelFilter.init) ?? .all
+    init(preference: PanelFilterPreference = PanelFilterPreference()) {
+        self.preference = preference
+        filter = preference.value
     }
 }

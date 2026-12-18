@@ -2,7 +2,8 @@ import SpeechLoggerCore
 import SwiftUI
 
 /// The menubar dropdown panel: the live section, the mode selector, and the two
-/// settled sections built from `PanelModel`, plus the degraded banner and a footer. A thin render of `PanelViewModel`
+/// terminal sections built from `PanelModel`, plus the degraded banner and a
+/// footer. A thin render of `PanelViewModel`
 /// — no pipeline logic lives here.
 struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
@@ -39,19 +40,17 @@ struct PanelView: View {
         ScrollView {
             VStack(spacing: 0) {
                 preflightBanner
-                if viewModel.model.isEmpty && viewModel.model.isLogEmpty
+                if viewModel.model.isEmpty && !viewModel.model.hasTerminalItems
                     && viewModel.preflight.isSatisfied
                 {
                     emptyState
                 } else {
                     liveSection
-                    if !viewModel.model.isLogEmpty {
+                    if viewModel.model.hasTerminalItems {
                         filterPicker
                         needsYouSection
                         readySection
-                        if viewModel.model.needsYou.isEmpty && viewModel.model.ready.isEmpty {
-                            filteredOutState
-                        }
+                        if viewModel.model.isFilteredOut { filteredOutState }
                     }
                 }
             }
@@ -75,9 +74,7 @@ struct PanelView: View {
     /// lane is shared, and an in-flight item matters whatever the user is browsing.
     private var filterPicker: some View {
         Picker("Mostrar", selection: $viewModel.filter) {
-            Text("todos").tag(PanelFilter.all)
-            Text("ditados").tag(PanelFilter.dictations)
-            Text("dumps").tag(PanelFilter.braindumps)
+            ForEach(PanelFilter.allCases, id: \.self) { Text($0.label).tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -94,8 +91,7 @@ struct PanelView: View {
                     onCopy: { copy(row.id) },
                     onDelete: { viewModel.onDelete(row.id) },
                     onOpenFolder: { viewModel.onOpenFolder(row.id) },
-                    // A dictation has no LLM run to start over (#41).
-                    onReprocess: row.mode == .braindump ? { viewModel.onReprocess(row.id) } : nil)
+                    onReprocess: row.isReprocessable ? { viewModel.onReprocess(row.id) } : nil)
             }
         }
     }
@@ -106,7 +102,6 @@ struct PanelView: View {
             ForEach(viewModel.model.needsYou) { row in
                 NeedsRowView(
                     row: row,
-                    showsMode: viewModel.filter == .all,
                     onRetry: { viewModel.onRetry(row.id) },
                     onDelete: { viewModel.onDelete(row.id) },
                     onOpenFolder: { viewModel.onOpenFolder(row.id) },
@@ -349,8 +344,8 @@ private struct ReadyRowView: View {
     let onCopy: () -> Void
     let onDelete: () -> Void
     let onOpenFolder: () -> Void
-    /// Offered on every braindump: an organized item always has its audio, and this
-    /// section is where a fluent-but-wrong text is found (#24). `nil` on a dictation.
+    /// Re-run the item whole: this section is where a fluent-but-wrong text is found
+    /// (#24). `nil` when the row is not reprocessable (a dictation).
     let onReprocess: (() -> Void)?
     @State private var hovering = false
 
@@ -401,9 +396,6 @@ private struct ReadyRowView: View {
 
 private struct NeedsRowView: View {
     let row: PanelModel.NeedsRow
-    /// Name the mode under the label. Only under "todos": a failure looks the same in
-    /// both modes, and a filtered list already says which mode it holds.
-    let showsMode: Bool
     let onRetry: () -> Void
     let onDelete: () -> Void
     let onOpenFolder: () -> Void
@@ -416,8 +408,8 @@ private struct NeedsRowView: View {
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.label).font(.system(size: 12.5)).foregroundStyle(tint)
-                if showsMode {
-                    Text(row.mode == .dictation ? "ditado" : "dump")
+                if let modeLabel = row.modeLabel {
+                    Text(modeLabel)
                         .font(.system(size: 10.5)).foregroundStyle(.tertiary)
                 }
             }
@@ -475,7 +467,8 @@ private struct PulsingDot: View {
     }
 }
 
-/// The hover-revealed "..." overflow menu on a row backed by an item directory. It holds the actions that are useful but not worth a
+/// The hover-revealed "..." overflow menu on a row backed by an item
+/// directory. It holds the actions that are useful but not worth a
 /// permanent icon; the frequent ones (copy, retry, delete) stay where they are.
 private struct RowMenu: View {
     let onOpenFolder: () -> Void

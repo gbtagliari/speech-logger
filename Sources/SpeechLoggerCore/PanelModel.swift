@@ -1,11 +1,20 @@
 import Foundation
 
-/// Which settled items the panel lists, picked by the selector above the log.
+/// Which terminal items the panel lists, picked by the selector above them.
 /// It narrows *Precisam de você* and *Prontos*; *Acontecendo agora* ignores it.
 public enum PanelFilter: String, CaseIterable, Sendable {
     case all
     case dictations
     case braindumps
+
+    /// The pt-BR segment label.
+    public var label: String {
+        switch self {
+        case .all: return "todos"
+        case .dictations: return "ditados"
+        case .braindumps: return "dumps"
+        }
+    }
 
     func admits(_ mode: ItemMode) -> Bool {
         switch self {
@@ -13,6 +22,23 @@ public enum PanelFilter: String, CaseIterable, Sendable {
         case .dictations: return mode == .dictation
         case .braindumps: return mode == .braindump
         }
+    }
+}
+
+/// The filter the panel opened with last time. Persisted so reopening the panel, or
+/// relaunching the app, keeps the view the user picked.
+public struct PanelFilterPreference {
+    private let defaults: UserDefaults
+    static let key = "panelFilter"
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    /// The stored filter, or `.all` when none is stored or the value is unknown.
+    public var value: PanelFilter {
+        get { defaults.string(forKey: Self.key).flatMap(PanelFilter.init) ?? .all }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.key) }
     }
 }
 
@@ -29,27 +55,35 @@ public enum PanelFilter: String, CaseIterable, Sendable {
 /// - *Prontos* (`ready`): organized braindumps and transcribed dictations in one list,
 ///   newest first, each with a clamped preview of its copyable output.
 ///
-/// The filter narrows the two settled sections by mode. It replaced a separate
+/// The filter narrows the two terminal sections by mode. It replaced a separate
 /// dictation section (#44): with a selector, the user decides when dictations show
 /// among braindumps instead of the panel deciding it for them.
 public struct PanelModel: Equatable, Sendable {
     public let live: [LiveRow]
     public let needsYou: [NeedsRow]
     public let ready: [ReadyRow]
-    /// No settled item exists in any mode. Tells "the filter hides everything" apart
-    /// from "nothing has finished yet", which the view words differently.
-    public let isLogEmpty: Bool
+    /// Some item of either mode is terminal. The selector shows only then: before
+    /// anything finishes there is nothing for it to narrow.
+    public let hasTerminalItems: Bool
 
-    public init(live: [LiveRow], needsYou: [NeedsRow], ready: [ReadyRow], isLogEmpty: Bool) {
+    public init(
+        live: [LiveRow], needsYou: [NeedsRow], ready: [ReadyRow], hasTerminalItems: Bool
+    ) {
         self.live = live
         self.needsYou = needsYou
         self.ready = ready
-        self.isLogEmpty = isLogEmpty
+        self.hasTerminalItems = hasTerminalItems
     }
 
     /// Nothing to show under the current filter.
     public var isEmpty: Bool {
         live.isEmpty && ready.isEmpty && needsYou.isEmpty
+    }
+
+    /// Terminal items exist, and the filter hides every one of them. Worded apart
+    /// from an empty panel, which means nothing has finished yet.
+    public var isFilteredOut: Bool {
+        hasTerminalItems && ready.isEmpty && needsYou.isEmpty
     }
 
     /// A row of the live pipeline. `kind` distinguishes the recording clock (red,
@@ -69,13 +103,15 @@ public struct PanelModel: Equatable, Sendable {
         public let label: String
     }
 
-    /// A settled happy-path row: an organized braindump or a transcribed dictation.
-    /// Clicking it copies the output. `mode` picks the glyph and the overflow menu,
-    /// since only a braindump can be reprocessed.
+    /// A happy-path terminal row: an organized braindump or a transcribed dictation.
+    /// Clicking it copies the output. `mode` picks the glyph.
     public struct ReadyRow: Equatable, Sendable, Identifiable {
         public let id: String
         public let mode: ItemMode
         public let preview: String
+        /// True for a braindump (its audio is always there, #24); false for a
+        /// dictation, which has no LLM run to start over (#41).
+        public let isReprocessable: Bool
         public let timeText: String
     }
 
@@ -97,6 +133,9 @@ public struct PanelModel: Equatable, Sendable {
         /// questions ("a stage to resume?" vs "audio to run again?"). Never true for a
         /// dictation, which has no LLM run to start over (#41).
         public let isReprocessable: Bool
+        /// "ditado" or "dump" under the `all` filter, where a failure looks the same
+        /// in both modes; nil under a mode filter, which already says which it is.
+        public let modeLabel: String?
         public let timeText: String
     }
 
@@ -130,15 +169,15 @@ public struct PanelModel: Equatable, Sendable {
         // place and the compactMap drops non-live items without a second predicate.
         let live = newestFirst.compactMap { liveRow($0, position: position[$0.id]) }
 
-        let settled = newestFirst.filter { $0.state.isTerminal }
-        let shown = settled.filter { filter.admits($0.meta.mode) }
+        let terminal = newestFirst.filter { $0.state.isTerminal }
+        let shown = terminal.filter { filter.admits($0.meta.mode) }
 
-        // `transcribed` and `organized` are each one mode's happy terminal
-        // (`ItemMode.reaches`), so the state test alone sorts the two sections.
         let needsYou = shown
             .filter { $0.state == .failed || $0.state == .cancelled }
-            .map { needsRow($0, now: now) }
+            .map { needsRow($0, showsMode: filter == .all, now: now) }
 
+        // `transcribed` and `organized` are each one mode's happy terminal
+        // (`ItemMode.reaches`), so the state test alone admits both modes.
         let ready = shown
             .filter { $0.state == .organized || $0.state == .transcribed }
             .map { item in
@@ -146,11 +185,12 @@ public struct PanelModel: Equatable, Sendable {
                     id: item.id,
                     mode: item.meta.mode,
                     preview: ReadyPreview.clamp(outputText(item.id) ?? ""),
+                    isReprocessable: item.isReprocessable,
                     timeText: CompactRelativeTime.text(from: item.meta.created, now: now))
             }
 
         return PanelModel(
-            live: live, needsYou: needsYou, ready: ready, isLogEmpty: settled.isEmpty)
+            live: live, needsYou: needsYou, ready: ready, hasTerminalItems: !terminal.isEmpty)
     }
 
     // MARK: - Row construction
@@ -173,13 +213,14 @@ public struct PanelModel: Equatable, Sendable {
         }
     }
 
-    private static func needsRow(_ item: Item, now: Date) -> NeedsRow {
+    private static func needsRow(_ item: Item, showsMode: Bool, now: Date) -> NeedsRow {
         NeedsRow(
             id: item.id,
             mode: item.meta.mode,
             kind: item.state == .cancelled ? .cancelled : .failed,
             label: deathLabel(item),
             isRetryable: item.isRetryable, isReprocessable: item.isReprocessable,
+            modeLabel: showsMode ? modeLabel(item.meta.mode) : nil,
             timeText: CompactRelativeTime.text(from: item.meta.created, now: now))
     }
 
@@ -192,6 +233,13 @@ public struct PanelModel: Equatable, Sendable {
     }
 
     // MARK: - pt-BR labels
+
+    private static func modeLabel(_ mode: ItemMode) -> String {
+        switch mode {
+        case .dictation: return "ditado"
+        case .braindump: return "dump"
+        }
+    }
 
     private static func reasonLabel(_ reason: FailureReason?) -> String {
         switch reason {
