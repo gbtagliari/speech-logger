@@ -24,7 +24,7 @@ is the whole reason there is a second mode:
   and the clipboard round trip is the entire friction. Push-to-talk, raw STT, pasted at the cursor.
   Specified in ADR-0007 and issue #40. The gesture, the raw transcript and the clipboard write
   are built (#42), the paste at the cursor, its guard and the sound (#43), and the panel's
-  dictation list with its seven-day expiry (#44). The mode is complete.
+  dictation rows with their seven-day expiry (#44). The mode is complete.
 
 `dictation` deliberately collides with Apple's Dictation: the app is taking that job, and the
 "typing at the cursor" non-goal was revoked to do it (ADR-0007). In prose, qualify — "macOS
@@ -285,10 +285,14 @@ lane, the states, retry, the menubar ladder, the guards — is shared.
   is the confirmation. `recording` means **audio flowing**, not the gesture (#63): the glyph waits
   for the first frame, so it never claims to be recording a capture that is receiving nothing.
 
-- **The panel** — the menubar dropdown: *Acontecendo agora* (live pipeline, both modes),
-  *Prontos* (organized braindumps, clamped preview, click-to-copy), *Precisam de você* (`failed` /
-  `cancelled` braindumps, with retry), and a separate **dictation list** (click-to-copy, retry,
-  expiring at 7 days) kept out of the braindump log.
+- **The panel** — the menubar dropdown: *Acontecendo agora* (live pipeline, both modes), then the
+  **panel filter**, then *Precisam de você* (`failed` / `cancelled`, both modes, with retry) and
+  *Prontos* (organized braindumps and transcribed dictations in one list, newest first, clamped
+  preview, click-to-copy). Dictations still expire at 7 days.
+- **Panel filter** — the selector above the settled sections: `todos | ditados | dumps`
+  (`PanelFilter.all | dictations | braindumps`). It narrows *Precisam de você* and *Prontos* by
+  mode, never *Acontecendo agora*, because the lane is shared. The choice persists across
+  launches. It replaced the separate dictation list of #44.
 
 - **The ready notification** — a macOS notification, one per `organized` item, with a `Copiar`
   button that copies the final text straight from the banner. This is how you learn an item is
