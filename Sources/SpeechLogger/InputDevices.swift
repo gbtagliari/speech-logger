@@ -19,7 +19,8 @@ enum InputDevices {
     static func resolve() -> Resolution {
         let defaultInput = defaultInputID.map(device)
         return Resolution(
-            choice: policy.choose(defaultInput: defaultInput, inputs: all), defaultInput: defaultInput)
+            choice: policy.choose(defaultInput: defaultInput, inputs: all, lidClosed: Lid.isClosed),
+            defaultInput: defaultInput)
     }
 
     private static var all: [InputDevice] {

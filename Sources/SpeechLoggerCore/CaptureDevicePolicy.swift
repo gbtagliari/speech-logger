@@ -33,6 +33,7 @@ public struct CaptureDeviceChoice: Sendable, Equatable {
         case defaultInput = "default input"
         case avoidingBluetooth = "avoiding Bluetooth"
         case bluetoothOnly = "Bluetooth is the only input"
+        case lidClosed = "the built-in mic is silent with the lid closed"
     }
 
     public let device: InputDevice
@@ -51,19 +52,25 @@ public struct CaptureDeviceChoice: Sendable, Equatable {
 /// 16 kHz mono, and changes rate mid-capture (#69). Any other default input is a choice the
 /// user made and is honored. The system default is never changed.
 ///
+/// With the lid closed the built-in mic stays listed and reports itself alive and unmuted,
+/// but delivers only zeros. The Bluetooth default input is kept then, whatever it costs.
+///
 /// Automatic, with no setting, and evaluated fresh at the start of every capture.
 public struct CaptureDevicePolicy: Sendable {
     public init() {}
 
     /// Nil only when there is no default input, which the microphone check reports as no
-    /// device.
-    public func choose(defaultInput: InputDevice?, inputs: [InputDevice]) -> CaptureDeviceChoice? {
+    /// device. `lidClosed` is read at the start of the capture.
+    public func choose(defaultInput: InputDevice?, inputs: [InputDevice], lidClosed: Bool) -> CaptureDeviceChoice? {
         guard let defaultInput else { return nil }
         guard defaultInput.transport.isBluetooth else {
             return CaptureDeviceChoice(device: defaultInput, reason: .defaultInput)
         }
         guard let builtIn = inputs.first(where: { $0.transport == .builtIn }) else {
             return CaptureDeviceChoice(device: defaultInput, reason: .bluetoothOnly)
+        }
+        guard !lidClosed else {
+            return CaptureDeviceChoice(device: defaultInput, reason: .lidClosed)
         }
         return CaptureDeviceChoice(device: builtIn, reason: .avoidingBluetooth)
     }
